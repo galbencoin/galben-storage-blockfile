@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"galben.org/node/internal/config"
 )
@@ -117,7 +118,23 @@ func (f *Files) Rotate() {
 	}
 }
 
-func (f *Files) Append(data []byte) (ref Ref, result error) {
+// AppendStats counts logical requests, including failed attempts. Directory
+// syncs are separate from file syncs and may be no-ops on some platforms.
+type AppendStats struct {
+	Writes, Syncs, DirSyncs uint64
+	Write, Sync, DirSync    time.Duration
+}
+
+func (f *Files) Append(data []byte) (Ref, error) {
+	return f.AppendMeasured(data, new(AppendStats))
+}
+
+// AppendMeasured adds timings to stats under the caller's append lock.
+func (f *Files) AppendMeasured(data []byte, stats *AppendStats) (Ref, error) {
+	return f.appendWith(data, stats, (*os.File).Sync, SyncDir)
+}
+
+func (f *Files) appendWith(data []byte, stats *AppendStats, syncFile func(*os.File) error, syncDir func(string) error) (ref Ref, result error) {
 	length := uint64(len(data))
 	if length == 0 || length+HeaderSize > f.limit {
 		return Ref{}, ErrCorrupt
@@ -146,17 +163,29 @@ func (f *Files) Append(data []byte) (ref Ref, result error) {
 	binary.BigEndian.PutUint32(h[5:], uint32(length))
 	sum := sha256.Sum256(data)
 	copy(h[9:], sum[:])
-	if _, err = file.WriteAt(h[:], int64(r.Offset)); err != nil {
+	start := time.Now()
+	_, err = file.WriteAt(h[:], int64(r.Offset))
+	if err == nil {
+		_, err = file.WriteAt(data, int64(r.Offset)+HeaderSize)
+	}
+	stats.Write += time.Since(start)
+	stats.Writes++
+	if err != nil {
 		return Ref{}, err
 	}
-	if _, err = file.WriteAt(data, int64(r.Offset)+HeaderSize); err != nil {
-		return Ref{}, err
-	}
-	if err = file.Sync(); err != nil {
+	start = time.Now()
+	err = syncFile(file)
+	stats.Sync += time.Since(start)
+	stats.Syncs++
+	if err != nil {
 		return Ref{}, err
 	}
 	if r.Offset == 0 {
-		if err = SyncDir(f.dir); err != nil {
+		start = time.Now()
+		err = syncDir(f.dir)
+		stats.DirSync += time.Since(start)
+		stats.DirSyncs++
+		if err != nil {
 			return Ref{}, err
 		}
 	}

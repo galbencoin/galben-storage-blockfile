@@ -68,3 +68,68 @@ func TestAppendSpaceBoundary(t *testing.T) {
 		t.Fatal("exact fit rejected", ref, err)
 	}
 }
+
+func TestAppendSyncBoundaries(t *testing.T) {
+	for _, undo := range []bool{false, true} {
+		for _, cut := range []string{"before-file", "after-file", "before-directory", "after-directory"} {
+			name := "body/"
+			if undo {
+				name = "undo/"
+			}
+			t.Run(name+cut, func(t *testing.T) {
+				root := t.TempDir()
+				f, err := Open(root, undo, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				first, err := f.Append([]byte("published"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.Rotate()
+				stop := errors.New("interrupted append")
+				var stats AppendStats
+				ref, err := f.appendWith([]byte("tail"), &stats, func(file *os.File) error {
+					if cut == "before-file" {
+						return stop
+					}
+					if err := file.Sync(); err != nil {
+						return err
+					}
+					if cut == "after-file" {
+						return stop
+					}
+					return nil
+				}, func(dir string) error {
+					if cut == "before-directory" {
+						return stop
+					}
+					if err := SyncDir(dir); err != nil {
+						return err
+					}
+					return stop
+				})
+				if !errors.Is(err, stop) || ref != (Ref{}) || f.size != 0 || stats.Writes != 1 || stats.Syncs != 1 {
+					t.Fatal("published incomplete append", ref, stats, err)
+				}
+				if (stats.DirSyncs == 1) != (cut == "before-directory" || cut == "after-directory") {
+					t.Fatal("unexpected directory sync", stats)
+				}
+				tail := f.path(f.last)
+				f, err = Open(root, undo, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = f.Recover(map[uint64]uint64{first.File: first.End()}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = os.Stat(tail); !os.IsNotExist(err) {
+					t.Fatal("unpublished segment retained", err)
+				}
+				if raw, err := f.Read(first); err != nil || string(raw) != "published" {
+					t.Fatal("published prefix lost", err)
+				}
+			})
+		}
+	}
+}
