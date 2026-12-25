@@ -23,7 +23,7 @@ require (
 
 require (
 	galben.org/node/internal/config v0.0.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 )
 
 replace (
