@@ -118,6 +118,65 @@ func (f *Files) Rotate() {
 	}
 }
 
+// Checkpoint identifies the end of an exclusively owned append sequence.
+// The owner must not publish references or allow another writer before
+// Rollback. Checkpoints are in-memory only; Recover handles process crashes.
+type Checkpoint struct {
+	owner      *Files
+	last, size uint64
+}
+
+func (f *Files) Checkpoint() Checkpoint {
+	return Checkpoint{f, f.last, f.size}
+}
+
+// Rollback removes newly created files and trims only the unpublished tail
+// of the original file. A failed rollback can be retried using the same
+// checkpoint before any later writes or rotations.
+func (f *Files) Rollback(c Checkpoint) error {
+	return f.rollbackWith(c, (*os.File).Sync, SyncDir)
+}
+
+func (f *Files) rollbackWith(c Checkpoint, syncFile func(*os.File) error, syncDir func(string) error) error {
+	if c.owner != f || c.last > f.last || c.size > f.limit {
+		return ErrCorrupt
+	}
+	var result error
+	for n := f.last; n > c.last; n-- {
+		if err := os.Remove(f.path(n)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			result = errors.Join(result, err)
+		}
+	}
+	if c.size == 0 {
+		if err := os.Remove(f.path(c.last)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			result = errors.Join(result, err)
+		}
+	} else {
+		file, err := os.OpenFile(f.path(c.last), os.O_WRONLY, 0600)
+		if err == nil {
+			info, e := file.Stat()
+			if e == nil {
+				if uint64(info.Size()) < c.size {
+					e = ErrCorrupt
+				} else if uint64(info.Size()) > c.size {
+					e = file.Truncate(int64(c.size))
+				}
+			}
+			if e == nil {
+				e = syncFile(file)
+			}
+			err = errors.Join(e, file.Close())
+		}
+		result = errors.Join(result, err)
+	}
+	// Sync even on a retry after a successful unlink but a failed dir sync.
+	result = errors.Join(result, syncDir(f.dir))
+	if result == nil {
+		f.last, f.size = c.last, c.size
+	}
+	return result
+}
+
 // AppendStats counts logical requests, including failed attempts. Directory
 // syncs are separate from file syncs and may be no-ops on some platforms.
 type AppendStats struct {

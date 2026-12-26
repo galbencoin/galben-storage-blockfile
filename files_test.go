@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -128,6 +129,69 @@ func TestAppendSyncBoundaries(t *testing.T) {
 				}
 				if raw, err := f.Read(first); err != nil || string(raw) != "published" {
 					t.Fatal("published prefix lost", err)
+				}
+			})
+		}
+	}
+}
+
+func TestAppendRollback(t *testing.T) {
+	for _, undo := range []bool{false, true} {
+		for _, rotate := range []bool{false, true} {
+			name := "body"
+			if undo {
+				name = "undo"
+			}
+			if rotate {
+				name += "/rotated"
+			}
+			t.Run(name, func(t *testing.T) {
+				f, err := Open(t.TempDir(), undo, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.limit = 2 * (HeaderSize + 8)
+				first, err := f.Append([]byte("retained"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if rotate {
+					f.Rotate()
+				}
+				c := f.Checkpoint()
+				for range 3 {
+					if _, err := f.Append([]byte("orphaned")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				stop := errors.New("injected file sync failure")
+				if _, err := f.appendWith([]byte("partial!"), new(AppendStats), func(*os.File) error { return stop }, SyncDir); !errors.Is(err, stop) {
+					t.Fatal("missing append failure", err)
+				}
+				last, size := f.last, f.size
+				cleanup := errors.New("injected directory sync failure")
+				if err := f.rollbackWith(c, (*os.File).Sync, func(string) error { return cleanup }); !errors.Is(err, cleanup) || f.last != last || f.size != size {
+					t.Fatal("failed rollback acknowledged", err)
+				}
+				if err := f.Rollback(c); err != nil {
+					t.Fatal("rollback retry", err)
+				}
+				entries, err := os.ReadDir(f.dir)
+				if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(f.path(first.File)) {
+					t.Fatal("unpublished segments survived", err)
+				}
+				if info, err := entries[0].Info(); err != nil || uint64(info.Size()) != first.End() {
+					t.Fatal("published file length changed", err)
+				}
+				if raw, err := f.Read(first); err != nil || string(raw) != "retained" {
+					t.Fatal("published data lost", err)
+				}
+				ref, err := f.Append([]byte("retry!!!"))
+				if err != nil || ref.File != c.last || ref.Offset != c.size {
+					t.Fatal("append did not reuse recovered tail", ref, err)
+				}
+				if raw, err := f.Read(ref); err != nil || string(raw) != "retry!!!" {
+					t.Fatal("recovered append failed", err)
 				}
 			})
 		}
