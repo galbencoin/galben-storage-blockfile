@@ -9,5 +9,13 @@ func Available(path string) (uint64, error) {
 	if err := unix.Statfs(path, &s); err != nil {
 		return 0, err
 	}
-	return uint64(s.Bavail) * uint64(s.Bsize), nil
+	return availableBytes(s.Bavail, blockSize(&s)), nil
+}
+
+// FreeBSD reports a negative count once only the reserved space remains.
+func availableBytes[T int64 | uint64](blocks T, size uint64) uint64 {
+	if blocks < 0 {
+		return 0
+	}
+	return uint64(blocks) * size
 }

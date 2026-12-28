@@ -28,7 +28,15 @@ var (
 
 type Ref struct{ File, Offset, Length uint64 }
 
-func (r Ref) End() uint64 { return r.Offset + HeaderSize + r.Length }
+// End saturates instead of wrapping, so an impossible reference always exceeds
+// the segment limit and can never pass for a short published prefix.
+func (r Ref) End() uint64 {
+	const free = ^uint64(0) - HeaderSize
+	if r.Length > free || r.Offset > free-r.Length {
+		return ^uint64(0)
+	}
+	return r.Offset + HeaderSize + r.Length
+}
 
 type Files struct {
 	available                  func(string) (uint64, error)
@@ -36,17 +44,30 @@ type Files struct {
 	limit, reserve, last, size uint64
 }
 
+// Open does not inspect existing segments. Unless the directory is known to be
+// empty, the owner must call Recover before the first append.
 func Open(root string, undo bool, minFree uint64) (*Files, error) {
 	return OpenWithSpace(root, undo, minFree, Available)
 }
 
+// OpenWithSpace is Open with a custom free space probe. The segment directory
+// entry is synced in root before returning. The owner is responsible for the
+// durability of root itself.
 func OpenWithSpace(root string, undo bool, minFree uint64, available func(string) (uint64, error)) (*Files, error) {
+	return openWith(root, undo, minFree, available, SyncDir)
+}
+
+func openWith(root string, undo bool, minFree uint64, available func(string) (uint64, error), syncDir func(string) error) (*Files, error) {
 	dir, prefix, limit := "blocks", "blk", uint64(config.MaxBlockFileSize)
 	if undo {
 		dir, prefix, limit = "undo", "rev", config.MaxUndoFileSize
 	}
 	f := &Files{dir: filepath.Join(root, dir), prefix: prefix, limit: limit, reserve: minFree, available: available}
 	if err := os.MkdirAll(f.dir, 0700); err != nil {
+		return nil, err
+	}
+	// Sync even if the directory exists: an earlier attempt may have failed here.
+	if err := syncDir(filepath.Dir(f.dir)); err != nil {
 		return nil, err
 	}
 	return f, nil
@@ -56,6 +77,7 @@ func (f *Files) path(n uint64) string {
 	return filepath.Join(f.dir, fmt.Sprintf("%s%06d.dat", f.prefix, n))
 }
 
+// SyncDir persists the entries of a directory. It is a no-op on Windows.
 func SyncDir(path string) error {
 	if runtime.GOOS == "windows" {
 		return nil
@@ -67,12 +89,24 @@ func SyncDir(path string) error {
 	return errors.Join(d.Sync(), d.Close())
 }
 
-// Recover trims only unpublished tails and removes unreferenced segments.
-func (f *Files) Recover(ends map[uint64]uint64) error {
+// valid reports whether a complete record fits within the segment limit.
+func (f *Files) valid(r Ref) bool { return r.Length != 0 && r.End() <= f.limit }
+
+// recovery holds the validated changes of one segment family.
+type recovery struct {
+	files        *Files
+	ends         map[uint64]uint64
+	remove, trim []uint64
+	last, size   uint64
+}
+
+// planRecovery validates every published end without modifying any file.
+func (f *Files) planRecovery(ends map[uint64]uint64) (*recovery, error) {
 	files, err := os.ReadDir(f.dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	p := &recovery{files: f, ends: ends}
 	found := 0
 	for _, file := range files {
 		name := file.Name()
@@ -82,33 +116,73 @@ func (f *Files) Recover(ends map[uint64]uint64) error {
 		}
 		end, ok := ends[n]
 		if !ok {
-			if err := os.Remove(f.path(n)); err != nil {
-				return err
-			}
+			p.remove = append(p.remove, n)
 			continue
 		}
 		found++
 		info, e := file.Info()
 		if e != nil {
-			return e
+			return nil, e
 		}
-		if uint64(info.Size()) < end || end > f.limit {
-			return ErrCorrupt
+		if uint64(info.Size()) < end || end <= HeaderSize || end > f.limit {
+			return nil, ErrCorrupt
 		}
 		if uint64(info.Size()) > end {
-			if e = os.Truncate(f.path(n), int64(end)); e != nil {
-				return e
-			}
+			p.trim = append(p.trim, n)
 		}
-		if n >= f.last {
-			f.last = n
-			f.size = end
+		if n >= p.last {
+			p.last = n
+			p.size = end
 		}
 	}
 	if found != len(ends) {
-		return ErrCorrupt
+		return nil, ErrCorrupt
 	}
+	return p, nil
+}
+
+func (p *recovery) apply() error {
+	for _, n := range p.remove {
+		if err := os.Remove(p.files.path(n)); err != nil {
+			return err
+		}
+	}
+	for _, n := range p.trim {
+		if err := os.Truncate(p.files.path(n), int64(p.ends[n])); err != nil {
+			return err
+		}
+	}
+	p.files.last, p.files.size = p.last, p.size
 	return nil
+}
+
+// Recover trims only unpublished tails and removes unreferenced segments.
+// Every segment is validated first, so ErrCorrupt leaves all files untouched.
+// It resets the append position and invalidates earlier checkpoints. After any
+// other error it must be repeated successfully before the next append.
+func (f *Files) Recover(ends map[uint64]uint64) error {
+	p, err := f.planRecovery(ends)
+	if err != nil {
+		return err
+	}
+	return p.apply()
+}
+
+// RecoverBoth is Recover for the block and undo families of one store. Neither
+// family is modified until both have been validated.
+func RecoverBoth(blocks, undo *Files, blockEnds, undoEnds map[uint64]uint64) error {
+	b, err := blocks.planRecovery(blockEnds)
+	if err != nil {
+		return err
+	}
+	u, err := undo.planRecovery(undoEnds)
+	if err != nil {
+		return err
+	}
+	if err = b.apply(); err != nil {
+		return err
+	}
+	return u.apply()
 }
 
 func (f *Files) Rotate() {
@@ -252,8 +326,18 @@ func (f *Files) appendWith(data []byte, stats *AppendStats, syncFile func(*os.Fi
 	return r, nil
 }
 
+// truncated classifies a short read as corruption and keeps the original error.
+func truncated(err error) error {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return errors.Join(ErrCorrupt, err)
+	}
+	return err
+}
+
+// Read returns ErrCorrupt for invalid references and for damaged or truncated
+// records. Other I/O errors, including a missing segment, are returned as is.
 func (f *Files) Read(r Ref) (raw []byte, result error) {
-	if r.Length == 0 || r.Length > f.limit || r.Offset > f.limit || r.End() > f.limit {
+	if !f.valid(r) {
 		return nil, ErrCorrupt
 	}
 	file, err := os.Open(f.path(r.File))
@@ -263,14 +347,14 @@ func (f *Files) Read(r Ref) (raw []byte, result error) {
 	defer func() { result = errors.Join(result, file.Close()) }()
 	var h [HeaderSize]byte
 	if _, err = file.ReadAt(h[:], int64(r.Offset)); err != nil {
-		return nil, err
+		return nil, truncated(err)
 	}
 	if string(h[:4]) != "GLBN" || h[4] != 1 || uint64(binary.BigEndian.Uint32(h[5:])) != r.Length {
 		return nil, ErrCorrupt
 	}
 	data := make([]byte, r.Length)
 	if _, err = io.ReadFull(io.NewSectionReader(file, int64(r.Offset)+HeaderSize, int64(r.Length)), data); err != nil {
-		return nil, err
+		return nil, truncated(err)
 	}
 	sum := sha256.Sum256(data)
 	if !bytes.Equal(sum[:], h[9:]) {
@@ -285,23 +369,28 @@ func (f *Files) Remove(n uint64) error {
 }
 
 // RemoveExisting distinguishes a successful unlink from an already absent file.
+// Repeat the call after an error: true with an error means that the file was
+// unlinked but the directory sync failed.
 func (f *Files) RemoveExisting(n uint64) (bool, error) {
+	return f.removeWith(n, SyncDir)
+}
+
+func (f *Files) removeWith(n uint64, syncDir func(string) error) (bool, error) {
 	if n == f.last {
 		f.Rotate()
 	}
 	err := os.Remove(f.path(n))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
-	return true, SyncDir(f.dir)
+	// Sync even on a retry after a successful unlink but a failed dir sync.
+	return err == nil, syncDir(f.dir)
 }
 
 // Slice is used by the transaction index; its caller checks the identifier.
+// The record checksum is not verified. Errors are classified as in Read.
 func (f *Files) Slice(r Ref, offset, length uint64) (raw []byte, result error) {
-	if length > r.Length || offset > r.Length-length || r.End() > f.limit {
+	if !f.valid(r) || length > r.Length || offset > r.Length-length {
 		return nil, ErrCorrupt
 	}
 	file, err := os.Open(f.path(r.File))
@@ -310,6 +399,8 @@ func (f *Files) Slice(r Ref, offset, length uint64) (raw []byte, result error) {
 	}
 	defer func() { result = errors.Join(result, file.Close()) }()
 	out := make([]byte, length)
-	_, err = file.ReadAt(out, int64(r.Offset+HeaderSize+offset))
-	return out, err
+	if _, err = file.ReadAt(out, int64(r.Offset+HeaderSize+offset)); err != nil {
+		return nil, truncated(err)
+	}
+	return out, nil
 }
