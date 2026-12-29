@@ -27,6 +27,7 @@ Each record has a 41-byte header with the `GLBN` marker, a format version, the d
 
 - `Open` does not inspect existing segments. Call `Recover`, or `RecoverBoth` for a store with block and undo data, before the first append.
 - Recovery validates every published end before it changes any file. `ErrCorrupt` means that no segment was trimmed or removed. `RecoverBoth` extends this guarantee to both families.
+- `PublishedEnd` returns the end to recover for the last published record of a segment. If the record header does not match the reference, it returns the file size, so that recovery keeps every byte.
 - Recovery resets the append position and invalidates earlier checkpoints. If it fails with any other error, repeat it before appending.
 - `Append` syncs the segment before it returns, and syncs the directory when it creates a segment.
 - `Checkpoint` and `Rollback` remove records appended in the current process that have not been published. They do not replace recovery after a crash.

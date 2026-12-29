@@ -556,3 +556,59 @@ func TestAppendSpaceProbe(t *testing.T) {
 		}
 	}
 }
+
+func TestPublishedEnd(t *testing.T) {
+	for _, undo := range []bool{false, true} {
+		root := t.TempDir()
+		f := openFamily(t, root, undo)
+		first := appendRecord(t, f, "first")
+		last := appendRecord(t, f, "last record")
+		appendRecord(t, f, "unpublished")
+		size := f.size
+		for name, c := range map[string]struct {
+			ref Ref
+			end uint64
+		}{
+			"confirmed":    {last, last.End()},
+			"earlier":      {first, first.End()},
+			"short length": {Ref{0, last.Offset, last.Length - 1}, size},
+			"long length":  {Ref{0, last.Offset, last.Length + 1}, size},
+			"wrong offset": {Ref{0, last.Offset - 1, last.Length}, size},
+			"past the end": {Ref{0, size, 1}, size + HeaderSize + 1},
+			"no segment":   {Ref{7, 0, 1}, HeaderSize + 1},
+			"impossible":   {Ref{0, ^uint64(0), 1}, ^uint64(0)},
+		} {
+			if end, err := f.PublishedEnd(c.ref); err != nil || end != c.end {
+				t.Fatal(name, end, err)
+			}
+		}
+		before := segments(t, root)
+		// A damaged header must not turn published bytes into a removable tail.
+		path := f.path(0)
+		content := []byte(before[path])
+		for _, offset := range []uint64{0, 4, 5, 8} {
+			changed := bytes.Clone(content)
+			changed[last.Offset+offset] ^= 1
+			if err := os.WriteFile(path, changed, 0600); err != nil {
+				t.Fatal(err)
+			}
+			end, err := f.PublishedEnd(last)
+			if err != nil || end != size {
+				t.Fatal("damaged header confirmed the reference", offset, end, err)
+			}
+			if err = f.Recover(map[uint64]uint64{0: end}); err != nil || segments(t, root)[path] != string(changed) {
+				t.Fatal("recovery changed an unconfirmed segment", err)
+			}
+		}
+		if err := os.WriteFile(path, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		end, err := f.PublishedEnd(last)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = f.Recover(map[uint64]uint64{0: end}); err != nil || segments(t, root)[path] != before[path][:last.End()] {
+			t.Fatal("unpublished tail survived", err)
+		}
+	}
+}

@@ -92,6 +92,45 @@ func SyncDir(path string) error {
 // valid reports whether a complete record fits within the segment limit.
 func (f *Files) valid(r Ref) bool { return r.Length != 0 && r.End() <= f.limit }
 
+// readHeader checks the local header of r without reading the data. ErrCorrupt
+// means that the header is damaged or describes another record.
+func readHeader(file *os.File, r Ref) (h [HeaderSize]byte, err error) {
+	if _, err = file.ReadAt(h[:], int64(r.Offset)); err != nil {
+		return h, truncated(err)
+	}
+	if string(h[:4]) != "GLBN" || h[4] != 1 || uint64(binary.BigEndian.Uint32(h[5:])) != r.Length {
+		return h, ErrCorrupt
+	}
+	return h, nil
+}
+
+// PublishedEnd returns the end to recover for a segment whose last published
+// record is r. If the record header does not confirm r, it returns the file
+// size instead, so that recovery keeps bytes that r may not describe. Recover
+// still rejects impossible references and missing or short segments.
+func (f *Files) PublishedEnd(r Ref) (end uint64, result error) {
+	end = r.End()
+	if !f.valid(r) {
+		return end, nil
+	}
+	file, err := os.Open(f.path(r.File))
+	if errors.Is(err, os.ErrNotExist) {
+		return end, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer func() { result = errors.Join(result, file.Close()) }()
+	if _, err = readHeader(file, r); !errors.Is(err, ErrCorrupt) {
+		return end, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return 0, err
+	}
+	return max(end, uint64(info.Size())), nil
+}
+
 // recovery holds the validated changes of one segment family.
 type recovery struct {
 	files        *Files
@@ -345,12 +384,9 @@ func (f *Files) Read(r Ref) (raw []byte, result error) {
 		return nil, err
 	}
 	defer func() { result = errors.Join(result, file.Close()) }()
-	var h [HeaderSize]byte
-	if _, err = file.ReadAt(h[:], int64(r.Offset)); err != nil {
-		return nil, truncated(err)
-	}
-	if string(h[:4]) != "GLBN" || h[4] != 1 || uint64(binary.BigEndian.Uint32(h[5:])) != r.Length {
-		return nil, ErrCorrupt
+	h, err := readHeader(file, r)
+	if err != nil {
+		return nil, err
 	}
 	data := make([]byte, r.Length)
 	if _, err = io.ReadFull(io.NewSectionReader(file, int64(r.Offset)+HeaderSize, int64(r.Length)), data); err != nil {
