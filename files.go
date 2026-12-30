@@ -19,13 +19,17 @@ import (
 	"galben.org/node/internal/config"
 )
 
+// HeaderSize is the size of the local header that precedes each record:
+// marker, version, data length and SHA-256 checksum.
 const HeaderSize = 41
 
+// Errors that callers classify with errors.Is.
 var (
 	ErrSpace   = errors.New("insufficient free disk space")
 	ErrCorrupt = errors.New("invalid or truncated local record")
 )
 
+// Ref locates one record: segment number, header offset and data length.
 type Ref struct{ File, Offset, Length uint64 }
 
 // End saturates instead of wrapping, so an impossible reference always exceeds
@@ -38,6 +42,8 @@ func (r Ref) End() uint64 {
 	return r.Offset + HeaderSize + r.Length
 }
 
+// Files manages the segments of one family, blocks or undo data. The next
+// record goes to segment last at offset size.
 type Files struct {
 	available                  func(string) (uint64, error)
 	dir, prefix                string
@@ -57,8 +63,12 @@ func OpenWithSpace(root string, undo bool, minFree uint64, available func(string
 	return openWith(root, undo, minFree, available, SyncDir)
 }
 
+// openWith is OpenWithSpace with a replaceable directory sync. The functions
+// ending in With receive their system calls so that tests can simulate
+// failures.
 func openWith(root string, undo bool, minFree uint64, available func(string) (uint64, error), syncDir func(string) error) (*Files, error) {
 	dir, prefix, limit := "blocks", "blk", uint64(config.MaxBlockFileSize)
+	// Undo data uses the same format with other names.
 	if undo {
 		dir, prefix, limit = "undo", "rev", config.MaxUndoFileSize
 	}
@@ -73,6 +83,7 @@ func openWith(root string, undo bool, minFree uint64, available func(string) (ui
 	return f, nil
 }
 
+// path returns the file name of segment n.
 func (f *Files) path(n uint64) string {
 	return filepath.Join(f.dir, fmt.Sprintf("%s%06d.dat", f.prefix, n))
 }
@@ -149,11 +160,13 @@ func (f *Files) planRecovery(ends map[uint64]uint64) (*recovery, error) {
 	found := 0
 	for _, file := range files {
 		name := file.Name()
+		// Ignore files that do not have the exact name of a segment.
 		n, e := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(name, f.prefix), ".dat"), 10, 64)
 		if e != nil || filepath.Base(f.path(n)) != name {
 			continue
 		}
 		end, ok := ends[n]
+		// No published record refers to this segment.
 		if !ok {
 			p.remove = append(p.remove, n)
 			continue
@@ -163,6 +176,8 @@ func (f *Files) planRecovery(ends map[uint64]uint64) (*recovery, error) {
 		if e != nil {
 			return nil, e
 		}
+		// A shorter file has lost published data, which cannot be recovered
+		// here.
 		if uint64(info.Size()) < end || end <= HeaderSize || end > f.limit {
 			return nil, ErrCorrupt
 		}
@@ -180,6 +195,8 @@ func (f *Files) planRecovery(ends map[uint64]uint64) (*recovery, error) {
 	return p, nil
 }
 
+// apply removes the unreferenced segments, trims the tails and sets the
+// append position.
 func (p *recovery) apply() error {
 	for _, n := range p.remove {
 		if err := os.Remove(p.files.path(n)); err != nil {
@@ -224,6 +241,8 @@ func RecoverBoth(blocks, undo *Files, blockEnds, undoEnds map[uint64]uint64) err
 	return u.apply()
 }
 
+// Rotate makes the next record start a new segment. It does nothing if the
+// current one is empty.
 func (f *Files) Rotate() {
 	if f.size != 0 {
 		f.last++
@@ -239,6 +258,7 @@ type Checkpoint struct {
 	last, size uint64
 }
 
+// Checkpoint returns the current append position.
 func (f *Files) Checkpoint() Checkpoint {
 	return Checkpoint{f, f.last, f.size}
 }
@@ -250,16 +270,19 @@ func (f *Files) Rollback(c Checkpoint) error {
 	return f.rollbackWith(c, (*os.File).Sync, SyncDir)
 }
 
+// rollbackWith is Rollback with replaceable syncs.
 func (f *Files) rollbackWith(c Checkpoint, syncFile func(*os.File) error, syncDir func(string) error) error {
 	if c.owner != f || c.last > f.last || c.size > f.limit {
 		return ErrCorrupt
 	}
+	// Remove the segments created after the checkpoint.
 	var result error
 	for n := f.last; n > c.last; n-- {
 		if err := os.Remove(f.path(n)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			result = errors.Join(result, err)
 		}
 	}
+	// The original segment did not exist yet when the checkpoint was taken.
 	if c.size == 0 {
 		if err := os.Remove(f.path(c.last)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			result = errors.Join(result, err)
@@ -297,6 +320,8 @@ type AppendStats struct {
 	Write, Sync, DirSync    time.Duration
 }
 
+// Append writes a record and returns its reference. The data is synced to
+// disk before returning, but the reference is not published.
 func (f *Files) Append(data []byte) (Ref, error) {
 	return f.AppendMeasured(data, new(AppendStats))
 }
@@ -306,11 +331,13 @@ func (f *Files) AppendMeasured(data []byte, stats *AppendStats) (Ref, error) {
 	return f.appendWith(data, stats, (*os.File).Sync, SyncDir)
 }
 
+// appendWith is AppendMeasured with replaceable syncs.
 func (f *Files) appendWith(data []byte, stats *AppendStats, syncFile func(*os.File) error, syncDir func(string) error) (ref Ref, result error) {
 	length := uint64(len(data))
 	if length == 0 || length+HeaderSize > f.limit {
 		return Ref{}, ErrCorrupt
 	}
+	// Keep the configured reserve free after this record.
 	if f.reserve != 0 {
 		free, e := f.available(f.dir)
 		if e != nil {
@@ -320,6 +347,7 @@ func (f *Files) appendWith(data []byte, stats *AppendStats, syncFile func(*os.Fi
 			return Ref{}, ErrSpace
 		}
 	}
+	// A record never spans two segments.
 	if f.size+HeaderSize+length > f.limit {
 		f.Rotate()
 	}
@@ -329,6 +357,7 @@ func (f *Files) appendWith(data []byte, stats *AppendStats, syncFile func(*os.Fi
 		return Ref{}, err
 	}
 	defer func() { result = errors.Join(result, file.Close()) }()
+	// Header: marker, format version, data length and checksum.
 	var h [HeaderSize]byte
 	copy(h[:], "GLBN")
 	h[4] = 1
@@ -352,6 +381,8 @@ func (f *Files) appendWith(data []byte, stats *AppendStats, syncFile func(*os.Fi
 	if err != nil {
 		return Ref{}, err
 	}
+	// The first record creates the file, so its directory entry must be
+	// synced too.
 	if r.Offset == 0 {
 		start = time.Now()
 		err = syncDir(f.dir)
@@ -361,6 +392,8 @@ func (f *Files) appendWith(data []byte, stats *AppendStats, syncFile func(*os.Fi
 			return Ref{}, err
 		}
 	}
+	// Advance only after every sync succeeds. A failed append is overwritten
+	// later.
 	f.size = r.End()
 	return r, nil
 }
@@ -399,6 +432,7 @@ func (f *Files) Read(r Ref) (raw []byte, result error) {
 	return data, nil
 }
 
+// Remove deletes a segment. It is not an error if the file does not exist.
 func (f *Files) Remove(n uint64) error {
 	_, err := f.RemoveExisting(n)
 	return err
@@ -411,7 +445,9 @@ func (f *Files) RemoveExisting(n uint64) (bool, error) {
 	return f.removeWith(n, SyncDir)
 }
 
+// removeWith is RemoveExisting with a replaceable sync.
 func (f *Files) removeWith(n uint64, syncDir func(string) error) (bool, error) {
+	// Never append again to a segment number that has been removed.
 	if n == f.last {
 		f.Rotate()
 	}

@@ -1,3 +1,5 @@
+// Segment limits and recovery errors that must not lose data.
+
 package blockfile
 
 import (

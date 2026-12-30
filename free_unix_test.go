@@ -1,5 +1,7 @@
 //go:build linux || darwin || freebsd
 
+// Free space on Unix systems.
+
 package blockfile
 
 import (

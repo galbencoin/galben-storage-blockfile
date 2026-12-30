@@ -41,11 +41,85 @@ Each record has a 41-byte header with the `GLBN` marker, a format version, the d
 - `ErrSpace`: the append would use the configured free space reserve. A reserve of zero disables the check. The check supports Linux, macOS, FreeBSD and Windows. On other systems an append with a reserve returns an error.
 - A missing segment matches `os.ErrNotExist` when reading, not `ErrCorrupt`.
 
+## Flow
+
+```text
+startup: Open -> RecoverBoth(published ends) -> ready to append
+write:   Checkpoint -> Append (write, sync) -> owner commits the Ref to its database
+         on failure before the commit: Rollback(checkpoint)
+read:    Ref -> Read (checksum) or Slice (no checksum)
+prune:   Rotate -> move live records with Read and Append -> RemoveExisting
+```
+
+A record only exists for the rest of the node once its `Ref` is in the database. Bytes without a published `Ref` are discarded at the next startup.
+
+## Ports and adapters
+
+| Port | Direction | Adapters |
+| --- | --- | --- |
+| `func(string) (uint64, error)` in `OpenWithSpace` | Outbound | `Available`, with one implementation for each platform in `free_*.go` |
+| File system | Outbound | The `os` package. Private variants receive the sync functions so that tests can simulate failures. |
+
+| Module | Relation |
+| --- | --- |
+| `galben-storage-disk` | Only owner. It opens both families, publishes references and requests recovery and pruning. |
+| `galben-node` | Recognizes `ErrSpace` |
+| `galben-config` | Provides the maximum segment sizes |
+
+## Example
+
+Save this as `example_test.go` in this directory and run `go test -run Example`.
+
+```go
+package blockfile_test
+
+import (
+	"fmt"
+	"os"
+
+	"galben.org/node/internal/storage/blockfile"
+)
+
+func Example() {
+	dir, err := os.MkdirTemp("", "blockfile")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+
+	files, err := blockfile.Open(dir, false, 0)
+	if err != nil {
+		panic(err)
+	}
+	if err = files.Recover(nil); err != nil {
+		panic(err)
+	}
+	ref, err := files.Append([]byte("block data"))
+	if err != nil {
+		panic(err)
+	}
+	data, err := files.Read(ref)
+	fmt.Println(ref, string(data), err)
+	// Output:
+	// {0 0 10} block data <nil>
+}
+```
+
 ## Requirements
 
 - Go 1.27.4 or later, as specified in `go.mod`.
 - The Galben module versions pinned in `go.mod`, from the module cache or a configured proxy. To work on several modules together, add their sibling checkouts to a local Go workspace.
 - The `golang.org/x/sys` version pinned in `go.mod`.
+
+## Build
+
+This is a library, so `go build` only checks that it compiles. The `free_*.go` files depend on the platform, so check the other targets too:
+
+```sh
+go build ./...
+GOOS=windows go build ./...
+GOOS=darwin go build ./...
+```
 
 ## Testing
 

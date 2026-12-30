@@ -2,6 +2,8 @@ package blockfile
 
 import "golang.org/x/sys/windows"
 
+// Available returns the free bytes that the current user can use on the
+// volume that contains path.
 func Available(path string) (uint64, error) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {

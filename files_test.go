@@ -1,3 +1,5 @@
+// Appending, recovery and rollback of segments, with simulated failures.
+
 package blockfile
 
 import (

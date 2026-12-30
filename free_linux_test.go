@@ -1,3 +1,5 @@
+// Unit used by Linux to count free blocks.
+
 package blockfile
 
 import (
