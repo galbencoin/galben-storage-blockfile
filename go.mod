@@ -13,15 +13,15 @@ require (
 	galben.org/node/internal/poas/pos v1.0.1-0.20261231110128-bfffc92498e7 // indirect
 	galben.org/node/internal/poas/pow v1.0.1-0.20261231110121-4976bda9fba9 // indirect
 	galben.org/node/internal/protocol v1.0.1-0.20261231110221-a9b93eb49032 // indirect
-	galben.org/node/internal/state v1.0.1-0.20261231110412-8ebeac68801a // indirect
-	galben.org/node/internal/storage/memory v1.0.1-0.20261231110144-b02162371dd6 // indirect
+	galben.org/node/internal/state v1.0.1-0.20261231202316-759ca82b29b4 // indirect
+	galben.org/node/internal/storage/memory v1.0.1-0.20261231202128-ff2bad692fc3 // indirect
 	galben.org/node/internal/transaction v1.0.1-0.20261231110247-a8a1b8781993 // indirect
-	galben.org/node/internal/validation v1.0.1-0.20261231124624-0c2d765e0944 // indirect
+	galben.org/node/internal/validation v1.0.1-0.20261231202416-145b8a4b279f // indirect
 	github.com/cloudflare/circl v1.6.5 // indirect
 )
 
 require (
-	galben.org/node/internal/config v1.0.1-0.20261231125259-27768208dfce
-	galben.org/node/internal/storage v1.0.1-0.20261231105900-661e08c2c503
+	galben.org/node/internal/config v1.0.1-0.20261231202434-c793858b2ef7
+	galben.org/node/internal/storage v1.0.1-0.20261231175044-2603dbf404f4
 	golang.org/x/sys v0.51.0
 )
