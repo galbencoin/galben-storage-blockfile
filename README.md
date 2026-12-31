@@ -65,6 +65,7 @@ A record only exists for the rest of the node once its `Ref` is in the database.
 | `galben-storage-disk` | Only owner. It opens both families, publishes references and requests recovery and pruning. |
 | `galben-node` | Recognizes `ErrSpace` |
 | `galben-config` | Provides the maximum segment sizes |
+| `galben-storage` | Provides the directory sync of its `files` package |
 
 ## Example
 

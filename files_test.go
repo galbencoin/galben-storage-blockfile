@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"galben.org/node/internal/storage/files"
 )
 
 // Recover runs the recovery of a single family.
@@ -118,7 +120,7 @@ func TestAppendSyncBoundaries(t *testing.T) {
 					if cut == "before-directory" {
 						return stop
 					}
-					if err := SyncDir(dir); err != nil {
+					if err := files.SyncDir(dir); err != nil {
 						return err
 					}
 					return stop
@@ -178,7 +180,7 @@ func TestAppendRollback(t *testing.T) {
 					}
 				}
 				stop := errors.New("injected file sync failure")
-				if _, err := f.appendWith([]byte("partial!"), new(AppendStats), func(*os.File) error { return stop }, SyncDir); !errors.Is(err, stop) {
+				if _, err := f.appendWith([]byte("partial!"), new(AppendStats), func(*os.File) error { return stop }, files.SyncDir); !errors.Is(err, stop) {
 					t.Fatal("missing append failure", err)
 				}
 				last, size := f.last, f.size
@@ -431,7 +433,7 @@ func TestOpenSyncsParent(t *testing.T) {
 			if fail {
 				return stop
 			}
-			return SyncDir(path)
+			return files.SyncDir(path)
 		}
 		// The directory is already visible when the open is retried.
 		for range 2 {

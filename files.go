@@ -11,12 +11,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"galben.org/node/internal/config"
+	"galben.org/node/internal/storage/files"
 )
 
 // HeaderSize is the size of the local header that precedes each record:
@@ -56,7 +56,7 @@ type Files struct {
 // synced in root before returning. The owner is responsible for the durability
 // of root itself.
 func OpenWithSpace(root string, undo bool, minFree uint64, available func(string) (uint64, error)) (*Files, error) {
-	return openWith(root, undo, minFree, available, SyncDir)
+	return openWith(root, undo, minFree, available, files.SyncDir)
 }
 
 // openWith is OpenWithSpace with a replaceable directory sync. The functions
@@ -82,18 +82,6 @@ func openWith(root string, undo bool, minFree uint64, available func(string) (ui
 // path returns the file name of segment n.
 func (f *Files) path(n uint64) string {
 	return filepath.Join(f.dir, fmt.Sprintf("%s%06d.dat", f.prefix, n))
-}
-
-// SyncDir persists the entries of a directory. It is a no-op on Windows.
-func SyncDir(path string) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	d, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	return errors.Join(d.Sync(), d.Close())
 }
 
 // valid reports whether a complete record fits within the segment limit.
@@ -255,7 +243,7 @@ func (f *Files) Checkpoint() Checkpoint {
 // of the original file. A failed rollback can be retried using the same
 // checkpoint before any later writes or rotations.
 func (f *Files) Rollback(c Checkpoint) error {
-	return f.rollbackWith(c, (*os.File).Sync, SyncDir)
+	return f.rollbackWith(c, (*os.File).Sync, files.SyncDir)
 }
 
 // rollbackWith is Rollback with replaceable syncs.
@@ -316,7 +304,7 @@ func (f *Files) Append(data []byte) (Ref, error) {
 
 // AppendMeasured adds timings to stats under the caller's append lock.
 func (f *Files) AppendMeasured(data []byte, stats *AppendStats) (Ref, error) {
-	return f.appendWith(data, stats, (*os.File).Sync, SyncDir)
+	return f.appendWith(data, stats, (*os.File).Sync, files.SyncDir)
 }
 
 // appendWith is AppendMeasured with replaceable syncs.
@@ -425,7 +413,7 @@ func (f *Files) Read(r Ref) (raw []byte, result error) {
 // error: true with an error means that the file was unlinked but the directory
 // sync failed.
 func (f *Files) RemoveExisting(n uint64) (bool, error) {
-	return f.removeWith(n, SyncDir)
+	return f.removeWith(n, files.SyncDir)
 }
 
 // removeWith is RemoveExisting with a replaceable sync.

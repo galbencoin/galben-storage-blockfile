@@ -14,7 +14,6 @@ require (
 	galben.org/node/internal/poas/pow v1.0.1-0.20261230221812-52380f3cb38a // indirect
 	galben.org/node/internal/protocol v1.0.1-0.20261230221906-8a76990f0b50 // indirect
 	galben.org/node/internal/state v1.0.1-0.20261230222105-d858d7b1224f // indirect
-	galben.org/node/internal/storage v1.0.1-0.20261229134337-b6e4bcd49e64 // indirect
 	galben.org/node/internal/storage/memory v1.0.1-0.20261230221835-ed5b6ff90e9c // indirect
 	galben.org/node/internal/transaction v1.0.1-0.20261230221932-349825e7b60b // indirect
 	galben.org/node/internal/validation v1.0.1-0.20261230222223-9cc4c2794698 // indirect
@@ -23,5 +22,6 @@ require (
 
 require (
 	galben.org/node/internal/config v1.0.1-0.20261230222241-f83ee025ffec
+	galben.org/node/internal/storage v1.0.1-0.20261229134337-b6e4bcd49e64
 	golang.org/x/sys v0.51.0
 )
