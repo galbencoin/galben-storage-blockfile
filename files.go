@@ -50,15 +50,11 @@ type Files struct {
 	limit, reserve, last, size uint64
 }
 
-// Open does not inspect existing segments. Unless the directory is known to be
-// empty, the owner must call Recover before the first append.
-func Open(root string, undo bool, minFree uint64) (*Files, error) {
-	return OpenWithSpace(root, undo, minFree, Available)
-}
-
-// OpenWithSpace is Open with a custom free space probe. The segment directory
-// entry is synced in root before returning. The owner is responsible for the
-// durability of root itself.
+// OpenWithSpace opens one family with a free space probe. It does not inspect
+// existing segments. Unless the directory is known to be empty, the owner must
+// call RecoverBoth before the first append. The segment directory entry is
+// synced in root before returning. The owner is responsible for the durability
+// of root itself.
 func OpenWithSpace(root string, undo bool, minFree uint64, available func(string) (uint64, error)) (*Files, error) {
 	return openWith(root, undo, minFree, available, SyncDir)
 }
@@ -117,7 +113,7 @@ func readHeader(file *os.File, r Ref) (h [HeaderSize]byte, err error) {
 
 // PublishedEnd returns the end to recover for a segment whose last published
 // record is r. If the record header does not confirm r, it returns the file
-// size instead, so that recovery keeps bytes that r may not describe. Recover
+// size instead, so that recovery keeps bytes that r may not describe. Recovery
 // still rejects impossible references and missing or short segments.
 func (f *Files) PublishedEnd(r Ref) (end uint64, result error) {
 	end = r.End()
@@ -212,20 +208,11 @@ func (p *recovery) apply() error {
 	return nil
 }
 
-// Recover trims only unpublished tails and removes unreferenced segments.
-// Every segment is validated first, so ErrCorrupt leaves all files untouched.
-// It resets the append position and invalidates earlier checkpoints. After any
-// other error it must be repeated successfully before the next append.
-func (f *Files) Recover(ends map[uint64]uint64) error {
-	p, err := f.planRecovery(ends)
-	if err != nil {
-		return err
-	}
-	return p.apply()
-}
-
-// RecoverBoth is Recover for the block and undo families of one store. Neither
-// family is modified until both have been validated.
+// RecoverBoth trims only unpublished tails and removes unreferenced segments
+// of the block and undo families of one store. Neither family is modified until
+// both have been validated, so ErrCorrupt leaves all files untouched. It resets
+// the append positions and invalidates earlier checkpoints. After any other
+// error it must be repeated successfully before the next append.
 func RecoverBoth(blocks, undo *Files, blockEnds, undoEnds map[uint64]uint64) error {
 	b, err := blocks.planRecovery(blockEnds)
 	if err != nil {
@@ -252,7 +239,8 @@ func (f *Files) Rotate() {
 
 // Checkpoint identifies the end of an exclusively owned append sequence.
 // The owner must not publish references or allow another writer before
-// Rollback. Checkpoints are in-memory only; Recover handles process crashes.
+// Rollback. Checkpoints are in-memory only; RecoverBoth handles process
+// crashes.
 type Checkpoint struct {
 	owner      *Files
 	last, size uint64
@@ -432,15 +420,10 @@ func (f *Files) Read(r Ref) (raw []byte, result error) {
 	return data, nil
 }
 
-// Remove deletes a segment. It is not an error if the file does not exist.
-func (f *Files) Remove(n uint64) error {
-	_, err := f.RemoveExisting(n)
-	return err
-}
-
-// RemoveExisting distinguishes a successful unlink from an already absent file.
-// Repeat the call after an error: true with an error means that the file was
-// unlinked but the directory sync failed.
+// RemoveExisting deletes a segment. It distinguishes a successful unlink from
+// an already absent file, which is not an error. Repeat the call after an
+// error: true with an error means that the file was unlinked but the directory
+// sync failed.
 func (f *Files) RemoveExisting(n uint64) (bool, error) {
 	return f.removeWith(n, SyncDir)
 }

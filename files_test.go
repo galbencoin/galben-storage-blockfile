@@ -12,9 +12,18 @@ import (
 	"testing"
 )
 
+// Recover runs the recovery of a single family.
+func (f *Files) Recover(ends map[uint64]uint64) error {
+	p, err := f.planRecovery(ends)
+	if err != nil {
+		return err
+	}
+	return p.apply()
+}
+
 func TestSegmentRecovery(t *testing.T) {
 	root := t.TempDir()
-	f, err := Open(root, false, 0)
+	f, err := OpenWithSpace(root, false, 0, Available)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +92,7 @@ func TestAppendSyncBoundaries(t *testing.T) {
 			}
 			t.Run(name+cut, func(t *testing.T) {
 				root := t.TempDir()
-				f, err := Open(root, undo, 0)
+				f, err := OpenWithSpace(root, undo, 0, Available)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -121,7 +130,7 @@ func TestAppendSyncBoundaries(t *testing.T) {
 					t.Fatal("unexpected directory sync", stats)
 				}
 				tail := f.path(f.last)
-				f, err = Open(root, undo, 0)
+				f, err = OpenWithSpace(root, undo, 0, Available)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -150,7 +159,7 @@ func TestAppendRollback(t *testing.T) {
 				name += "/rotated"
 			}
 			t.Run(name, func(t *testing.T) {
-				f, err := Open(t.TempDir(), undo, 0)
+				f, err := OpenWithSpace(t.TempDir(), undo, 0, Available)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -204,7 +213,7 @@ func TestAppendRollback(t *testing.T) {
 
 func openFamily(t *testing.T, root string, undo bool) *Files {
 	t.Helper()
-	f, err := Open(root, undo, 0)
+	f, err := OpenWithSpace(root, undo, 0, Available)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +480,7 @@ func TestRemoveRetriesSync(t *testing.T) {
 		if ref := appendRecord(t, f, "next"); ref.File != current.File+1 || ref.Offset != 0 {
 			t.Fatal("removed segment reused", ref)
 		}
-		if err := f.Remove(kept.File); err != nil {
+		if _, err := f.RemoveExisting(kept.File); err != nil {
 			t.Fatal(err)
 		}
 		// A real unlink failure must not be reported as a removal.

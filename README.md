@@ -12,7 +12,7 @@ This repository is an internal Go module of the Galben node (`galben.org/node/in
 
 ## Files and records
 
-`Open` creates one directory below the store root and appends to numbered segments:
+`OpenWithSpace` creates one directory below the store root and appends to numbered segments:
 
 | Data | Directory | Segment names | Maximum segment size |
 | --- | --- | --- | ---: |
@@ -25,8 +25,8 @@ Each record has a 41-byte header with the `GLBN` marker, a format version, the d
 
 ## Recovery and durability
 
-- `Open` does not inspect existing segments. Call `Recover`, or `RecoverBoth` for a store with block and undo data, before the first append.
-- Recovery validates every published end before it changes any file. `ErrCorrupt` means that no segment was trimmed or removed. `RecoverBoth` extends this guarantee to both families.
+- `OpenWithSpace` does not inspect existing segments. Call `RecoverBoth` before the first append.
+- Recovery validates every published end before it changes any file. `ErrCorrupt` means that no segment of either family was trimmed or removed.
 - `PublishedEnd` returns the end to recover for the last published record of a segment. If the record header does not match the reference, it returns the file size, so that recovery keeps every byte.
 - Recovery resets the append position and invalidates earlier checkpoints. If it fails with any other error, repeat it before appending.
 - `Append` syncs the segment before it returns, and syncs the directory when it creates a segment.
@@ -44,7 +44,7 @@ Each record has a 41-byte header with the `GLBN` marker, a format version, the d
 ## Flow
 
 ```text
-startup: Open -> RecoverBoth(published ends) -> ready to append
+startup: OpenWithSpace -> RecoverBoth(published ends) -> ready to append
 write:   Checkpoint -> Append (write, sync) -> owner commits the Ref to its database
          on failure before the commit: Rollback(checkpoint)
 read:    Ref -> Read (checksum) or Slice (no checksum)
@@ -87,18 +87,22 @@ func Example() {
 	}
 	defer os.RemoveAll(dir)
 
-	files, err := blockfile.Open(dir, false, 0)
+	blocks, err := blockfile.OpenWithSpace(dir, false, 0, blockfile.Available)
 	if err != nil {
 		panic(err)
 	}
-	if err = files.Recover(nil); err != nil {
-		panic(err)
-	}
-	ref, err := files.Append([]byte("block data"))
+	undo, err := blockfile.OpenWithSpace(dir, true, 0, blockfile.Available)
 	if err != nil {
 		panic(err)
 	}
-	data, err := files.Read(ref)
+	if err = blockfile.RecoverBoth(blocks, undo, nil, nil); err != nil {
+		panic(err)
+	}
+	ref, err := blocks.Append([]byte("block data"))
+	if err != nil {
+		panic(err)
+	}
+	data, err := blocks.Read(ref)
 	fmt.Println(ref, string(data), err)
 	// Output:
 	// {0 0 10} block data <nil>
