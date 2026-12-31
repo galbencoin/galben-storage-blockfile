@@ -16,12 +16,12 @@ require (
 	galben.org/node/internal/state v1.0.1-0.20261231110412-8ebeac68801a // indirect
 	galben.org/node/internal/storage/memory v1.0.1-0.20261231110144-b02162371dd6 // indirect
 	galben.org/node/internal/transaction v1.0.1-0.20261231110247-a8a1b8781993 // indirect
-	galben.org/node/internal/validation v1.0.1-0.20261231110526-db66bff218b8 // indirect
+	galben.org/node/internal/validation v1.0.1-0.20261231124624-0c2d765e0944 // indirect
 	github.com/cloudflare/circl v1.6.5 // indirect
 )
 
 require (
-	galben.org/node/internal/config v1.0.1-0.20261231110544-ee4ba5a32f71
+	galben.org/node/internal/config v1.0.1-0.20261231125259-27768208dfce
 	galben.org/node/internal/storage v1.0.1-0.20261231105900-661e08c2c503
 	golang.org/x/sys v0.51.0
 )
