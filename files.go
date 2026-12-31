@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -48,6 +49,7 @@ type Files struct {
 	available                  func(string) (uint64, error)
 	dir, prefix                string
 	limit, reserve, last, size uint64
+	logger                     *slog.Logger
 }
 
 // OpenWithSpace opens one family with a free space probe. It does not inspect
@@ -57,6 +59,17 @@ type Files struct {
 // of root itself.
 func OpenWithSpace(root string, undo bool, minFree uint64, available func(string) (uint64, error)) (*Files, error) {
 	return openWith(root, undo, minFree, available, files.SyncDir)
+}
+
+// OpenWithLogger is OpenWithSpace with an optional logger for the changes of
+// the segments.
+func OpenWithLogger(root string, undo bool, minFree uint64, available func(string) (uint64, error), logger *slog.Logger) (*Files, error) {
+	f, err := OpenWithSpace(root, undo, minFree, available)
+	if err != nil {
+		return nil, err
+	}
+	f.logger = logger
+	return f, nil
 }
 
 // openWith is OpenWithSpace with a replaceable directory sync. The functions
@@ -193,6 +206,10 @@ func (p *recovery) apply() error {
 		}
 	}
 	p.files.last, p.files.size = p.last, p.size
+	if len(p.remove) != 0 || len(p.trim) != 0 {
+		p.files.log().Info("[storage-blockfile] Unpublished segment data removed", "family", p.files.family(), "removed", len(p.remove), "trimmed", len(p.trim))
+	}
+	p.files.log().Debug("[storage-blockfile] Segments ready", "family", p.files.family(), "segments", len(p.ends), "last", p.last, "size", p.size)
 	return nil
 }
 
@@ -284,6 +301,7 @@ func (f *Files) rollbackWith(c Checkpoint, syncFile func(*os.File) error, syncDi
 	// Sync even on a retry after a successful unlink but a failed dir sync.
 	result = errors.Join(result, syncDir(f.dir))
 	if result == nil {
+		f.log().Debug("[storage-blockfile] Unpublished records rolled back", "family", f.family(), "segments", f.last-c.last, "last", c.last, "size", c.size)
 		f.last, f.size = c.last, c.size
 	}
 	return result
@@ -367,6 +385,7 @@ func (f *Files) appendWith(data []byte, stats *AppendStats, syncFile func(*os.Fi
 		if err != nil {
 			return Ref{}, err
 		}
+		f.log().Debug("[storage-blockfile] Segment created", "family", f.family(), "segment", r.File)
 	}
 	// Advance only after every sync succeeds. A failed append is overwritten
 	// later.
@@ -425,6 +444,9 @@ func (f *Files) removeWith(n uint64, syncDir func(string) error) (bool, error) {
 	err := os.Remove(f.path(n))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
+	}
+	if err == nil {
+		f.log().Debug("[storage-blockfile] Segment removed", "family", f.family(), "segment", n)
 	}
 	// Sync even on a retry after a successful unlink but a failed dir sync.
 	return err == nil, syncDir(f.dir)

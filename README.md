@@ -59,6 +59,7 @@ A record only exists for the rest of the node once its `Ref` is in the database.
 | --- | --- | --- |
 | `func(string) (uint64, error)` in `OpenWithSpace` | Outbound | `Available`, with one implementation for each platform in `free_*.go` |
 | File system | Outbound | The `os` package. Private variants receive the sync functions so that tests can simulate failures. |
+| `*slog.Logger` in `OpenWithLogger` | Outbound, optional | `[storage-blockfile]` messages about the segments, without their path |
 
 | Module | Relation |
 | --- | --- |
