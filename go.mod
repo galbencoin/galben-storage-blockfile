@@ -21,7 +21,7 @@ require (
 )
 
 require (
-	galben.org/node/internal/config v1.0.1-0.20270101015529-65d86842a140
+	galben.org/node/internal/config v1.0.1-0.20270101155553-e4a0b36febcd
 	galben.org/node/internal/storage v1.0.1-0.20270101014849-add93fe538cb
 	golang.org/x/sys v0.51.0
 )

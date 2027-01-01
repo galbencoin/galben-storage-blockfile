@@ -2,8 +2,8 @@ galben.org/node/internal/block v1.0.1-0.20270101015313-cbb207772e9b h1:gvpp46VSd
 galben.org/node/internal/block v1.0.1-0.20270101015313-cbb207772e9b/go.mod h1:BaM2OVP9PuOl3HYIZbuOl1kjCDSvjxylj6gCvjCbqk0=
 galben.org/node/internal/chain v1.0.1-0.20270101015159-5df84777b3e8 h1:o0H7VsNraH4J3LKB+Vh5Z/QA+O3PwWWNKni1PK1sx9w=
 galben.org/node/internal/chain v1.0.1-0.20270101015159-5df84777b3e8/go.mod h1:vtvb7kX0vwTN7Fm/XCFHM4+hhufxQBtgz1qBBUJg+1g=
-galben.org/node/internal/config v1.0.1-0.20270101015529-65d86842a140 h1:CmlHFG2dt5QQ+D2AmMUlEQZPFVr0seALuljfrrx15MI=
-galben.org/node/internal/config v1.0.1-0.20270101015529-65d86842a140/go.mod h1:UGl5w/r8Guw8n44I8amvrrOMFyBTPMsBiKxfvg9ZKGU=
+galben.org/node/internal/config v1.0.1-0.20270101155553-e4a0b36febcd h1:tVs3lK+LGwPnyM6P+dTPKlFKvF5iabAmg0K+bgmxbxM=
+galben.org/node/internal/config v1.0.1-0.20270101155553-e4a0b36febcd/go.mod h1:UGl5w/r8Guw8n44I8amvrrOMFyBTPMsBiKxfvg9ZKGU=
 galben.org/node/internal/crypto v1.0.1-0.20270101014736-499d1e38bf08 h1:z8ep82I1LI+a2SIkL+5//lNbeFowjH4FCaUVjKreAVw=
 galben.org/node/internal/crypto v1.0.1-0.20270101014736-499d1e38bf08/go.mod h1:RHI5np5PdqIbEqI1LB4SYuheTQY1Jc/BeCeRCGzKvf8=
 galben.org/node/internal/genesis v1.0.1-0.20270101015454-3a86a537820a h1:RHYFW7PukXUlYNQFGKKP52scZTdf89QtHI0nZqJOmCE=
